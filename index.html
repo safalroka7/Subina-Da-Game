@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Subina Fly - Multi-Difficulty</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Bungee&display=swap');
+        body { margin: 0; overflow: hidden; background: #111; font-family: 'Bungee', cursive; user-select: none; touch-action: manipulation; }
+        #game-container { position: relative; width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; }
+        canvas { display: block; background: linear-gradient(to bottom, #24c6dc, #514a9d); box-shadow: 0 0 50px rgba(0,0,0,0.8); }
+        
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: flex; flex-direction: column; justify-content: center; align-items: center; color: white; text-shadow: 3px 3px 0px #000; }
+        
+        .panel { pointer-events: all; background: rgba(0, 0, 0, 0.85); padding: 40px; border-radius: 30px; text-align: center; border: 5px solid #fff; box-shadow: 0 0 20px rgba(255,204,0,0.3); max-width: 80%; }
+        
+        .btn { background: #ffcc00; color: #000; padding: 12px 30px; font-size: 20px; border: none; border-radius: 50px; cursor: pointer; margin: 10px; transition: 0.2s; font-family: 'Bungee'; }
+        .btn:hover { transform: scale(1.1); background: #fff; }
+        .btn.hard { background: #ff4444; color: #fff; }
+        .btn.easy { background: #4caf50; color: #fff; }
+
+        #score-display { position: absolute; top: 20px; font-size: 50px; }
+        #feedback-text { position: absolute; font-size: 45px; color: #00ffcc; opacity: 0; transition: 0.3s; z-index: 10; text-align: center; width: 100%; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    <div id="ui-layer">
+        <div id="score-display" class="hidden">0</div>
+        <div id="feedback-text"></div>
+
+        <div id="start-menu" class="panel">
+            <h1 style="font-size: 40px; margin-bottom: 10px;">SUBINA FLY</h1>
+            <p>Select Difficulty</p>
+            <div style="display: flex; flex-direction: column;">
+                <button class="btn easy" onclick="startGame('easy')">EASY (Chill)</button>
+                <button class="btn" onclick="startGame('normal')">NORMAL</button>
+                <button class="btn hard" onclick="startGame('hard')">HARD (Safal Level)</button>
+            </div>
+        </div>
+
+        <div id="game-over" class="panel hidden">
+            <h1 style="color: #ff4444;">WAUUU... DIED!</h1>
+            <p id="final-score">Score: 0</p>
+            <p id="high-score">High Score: 0</p>
+            <button class="btn" onclick="showMenu()">BACK TO MENU</button>
+        </div>
+    </div>
+</div>
+
+<script>
+/** --- AUDIO HANDLING --- **/
+const sounds = {
+    jump: new Audio('https://files.catbox.moe/56iurj.mp3'),
+    score: new Audio('https://files.catbox.moe/u6vfcb.mp3'),
+    milestone: new Audio('https://files.catbox.moe/kka7au.mp3'),
+    die: new Audio('https://files.catbox.moe/k5x6jl.mp3')
+};
+
+function stopAllSounds() {
+    Object.values(sounds).forEach(s => {
+        s.pause();
+        s.currentTime = 0;
+    });
+}
+
+/** --- CONFIG & CORE --- **/
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const feedbackEl = document.getElementById('feedback-text');
+
+let gameRunning = false;
+let score = 0;
+let currentDifficulty = 'normal';
+let frameCount = 0;
+let pipes = [];
+let particles = [];
+
+const birdImg = new Image();
+birdImg.src = 'https://files.catbox.moe/ui6iqv.png';
+
+const bird = { x: 80, y: 250, w: 70, h: 70, velocity: 0, rotation: 0 };
+
+// Difficulty settings
+const diffSettings = {
+    easy:   { gravity: 0.32, jump: -7.2, gap: 240, spawnRate: 150, hitbox: 22, speed: 2.0 },
+    normal: { gravity: 0.42, jump: -8.0, gap: 190, spawnRate: 120, hitbox: 15, speed: 2.8 },
+    hard:   { gravity: 0.55, jump: -9.5, gap: 160, spawnRate: 90,  hitbox: 5,  speed: 3.8 }
+};
+
+const phrases = { 5: "Noob", 10: "Wow", 15: "Super", 20: "Safal Ko Didi", 25: "Amazing", 30: "Fantastic", 35: "Lesbian", 40: "Abui", 45: "Wauuu" };
+
+/** --- RESOLUTION FIX --- **/
+function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.min(window.innerWidth, 500) * dpr;
+    canvas.height = window.innerHeight * dpr;
+    canvas.style.width = Math.min(window.innerWidth, 500) + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+    ctx.scale(dpr, dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+
+function showFeedback(text) {
+    feedbackEl.innerText = text;
+    feedbackEl.style.opacity = '1';
+    setTimeout(() => feedbackEl.style.opacity = '0', 1200);
+}
+
+function createPipe() {
+    const s = diffSettings[currentDifficulty];
+    const height = Math.floor(Math.random() * (window.innerHeight - s.gap - 200)) + 100;
+    const scrollSpeed = s.speed + (score / 25);
+    pipes.push({ x: 500, y: 0, w: 85, h: height, type: 'top', passed: false, speed: scrollSpeed });
+    pipes.push({ x: 500, y: height + s.gap, w: 85, h: window.innerHeight - height - s.gap, type: 'bottom', speed: scrollSpeed });
+}
+
+function drawPipe(p) {
+    let grad = ctx.createLinearGradient(p.x, 0, p.x + p.w, 0);
+    grad.addColorStop(0, '#1a5e20'); grad.addColorStop(0.3, '#4caf50'); grad.addColorStop(1, '#003300');
+    ctx.fillStyle = grad;
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+    ctx.fillStyle = '#002200';
+    p.type === 'top' ? ctx.fillRect(p.x - 5, p.h - 25, p.w + 10, 25) : ctx.fillRect(p.x - 5, p.y, p.w + 10, 25);
+}
+
+function update() {
+    if(!gameRunning) return;
+    const s = diffSettings[currentDifficulty];
+
+    bird.velocity += s.gravity;
+    bird.y += bird.velocity;
+    bird.rotation = Math.min(Math.PI/4, Math.max(-Math.PI/4, bird.velocity * 0.08));
+
+    if(bird.y + bird.h > window.innerHeight || bird.y < -50) gameOver();
+
+    if(frameCount % s.spawnRate === 0) createPipe();
+    
+    pipes.forEach((p) => {
+        p.x -= p.speed;
+        const h = s.hitbox;
+        if (bird.x + h < p.x + p.w && bird.x + bird.w - h > p.x && bird.y + h < p.y + p.h && bird.y + bird.h - h > p.y) gameOver();
+
+        if(!p.passed && p.type === 'top' && bird.x > p.x + p.w) {
+            p.passed = true;
+            score++;
+            document.getElementById('score-display').innerText = score;
+            (score % 3 === 0) ? sounds.milestone.play() : sounds.score.play();
+            if (phrases[score]) showFeedback(phrases[score]);
+        }
+    });
+
+    pipes = pipes.filter(p => p.x + p.w > -50);
+    frameCount++;
+}
+
+function draw() {
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    
+    // Smooth clouds
+    ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+    for(let i=0; i<3; i++) {
+        let cx = (frameCount * (0.2 + i*0.1) + (i * 200)) % (550) - 100;
+        ctx.beginPath();
+        ctx.arc(cx, 100 + (i*80), 30, 0, Math.PI*2); ctx.arc(cx + 40, 100 + (i*80), 45, 0, Math.PI*2); ctx.arc(cx + 80, 100 + (i*80), 30, 0, Math.PI*2);
+        ctx.fill();
+    }
+
+    pipes.forEach(drawPipe);
+
+    ctx.save();
+    ctx.translate(bird.x + bird.w/2, bird.y + bird.h/2);
+    ctx.rotate(bird.rotation);
+    // Draw image with smoothing for high-res
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(birdImg, -bird.w/2, -bird.h/2, bird.w, bird.h);
+    ctx.restore();
+
+    particles.forEach(p => {
+        p.x += p.vx; p.y += p.vy;
+        ctx.font = `${p.size}px Arial`;
+        ctx.fillText(p.emoji, p.x, p.y);
+    });
+
+    requestAnimationFrame(() => { update(); draw(); });
+}
+
+function showMenu() {
+    document.getElementById('start-menu').classList.remove('hidden');
+    document.getElementById('game-over').classList.add('hidden');
+    document.getElementById('score-display').classList.add('hidden');
+    particles = [];
+    pipes = [];
+}
+
+function startGame(mode) {
+    currentDifficulty = mode;
+    score = 0; pipes = []; particles = [];
+    bird.y = window.innerHeight / 2.5; bird.velocity = 0;
+    gameRunning = true; frameCount = 0;
+    document.getElementById('score-display').innerText = "0";
+    document.getElementById('score-display').classList.remove('hidden');
+    document.getElementById('start-menu').classList.add('hidden');
+    document.getElementById('game-over').classList.add('hidden');
+}
+
+function gameOver() {
+    if(!gameRunning) return;
+    gameRunning = false;
+    
+    stopAllSounds(); // Mute everything else
+    sounds.die.play(); // Play only death sound
+    
+    for(let i=0; i<15; i++) {
+        particles.push({ x: bird.x + 20, y: bird.y + 20, vx: (Math.random()-0.5)*12, vy: (Math.random()-0.5)*12, size: 30+Math.random()*20, emoji: '💩' });
+    }
+    
+    let high = localStorage.getItem('subinaHighScore') || 0;
+    if(score > high) { high = score; localStorage.setItem('subinaHighScore', high); }
+    document.getElementById('final-score').innerText = "Score: " + score;
+    document.getElementById('high-score').innerText = "High Score: " + high;
+    document.getElementById('game-over').classList.remove('hidden');
+}
+
+function jumpAction() { if(gameRunning) { bird.velocity = diffSettings[currentDifficulty].jump; sounds.jump.currentTime = 0; sounds.jump.play(); } }
+
+window.addEventListener('keydown', (e) => { if(e.code === 'Space') jumpAction(); });
+canvas.addEventListener('mousedown', (e) => { e.preventDefault(); jumpAction(); });
+canvas.addEventListener('touchstart', (e) => { e.preventDefault(); jumpAction(); });
+
+draw();
+</script>
+</body>
+</html>
